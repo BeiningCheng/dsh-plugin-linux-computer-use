@@ -23,6 +23,9 @@
   the "if GNOME crashes" section above. The duplicated 0.1.1 heading in this file was merged.
 - server 1.7.1; 42 unit/integration tests covering the tool surface, the timeout path, the
   stability counter and the accessibility defaults.
+- `npm publish` now refuses to run when CHANGELOG.md has no entry for the version in package.json
+  (`scripts/check-changelog.mjs`, wired as `prepublishOnly` and into `npm run check`), so a release
+  can no longer ship without its notes.
 
 ## 0.7.2 - 2026-11-28
 

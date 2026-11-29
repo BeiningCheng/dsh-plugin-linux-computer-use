@@ -36,6 +36,19 @@ Notes that cost time to rediscover:
 - The registry briefly exposes a `0.0.0-stage` placeholder while a version is being processed;
   it is not `latest` and can be ignored.
 
+## The changelog gate
+
+`npm publish` runs `scripts/check-changelog.mjs` first (wired as `prepublishOnly`): the newest
+`## x.y.z` heading in CHANGELOG.md must equal `package.json`'s version, otherwise the publish
+aborts with
+
+```
+package.json is 0.9.9 but the newest CHANGELOG entry is 0.8.0.
+```
+
+So the order is always **bump → write the entry → publish**. `npm run check` runs the same gate,
+which is what CI does, so a missing entry is caught on the pull request and not at the registry.
+
 ## GitHub release
 
 ```bash

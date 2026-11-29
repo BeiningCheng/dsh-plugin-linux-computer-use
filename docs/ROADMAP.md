@@ -65,6 +65,8 @@
 
 ## 7. 发布纪律（踩过的坑，别踩第二次）
 
+- **发版前必须确认 `CHANGELOG.md` 顶部有当前版本号** —— 已由 `scripts/check-changelog.mjs`
+  在 `prepublishOnly` 里强制校验（对不上就拒绝发布），`npm run check` 也会跑同一道闸。
 - npm publish 必须真 TTY，否则授权链接被打印成 `***`。
 - 授权链接约 10 分钟过期，过期后要重新 publish 拿新链接。
 - publish 成功后 tarball 可能连续几分钟 404（Cloudflare 负缓存），加 `?cb=1` 立即 200；判定是否成功要看 `dist-tags` 与真实 `npm install`。

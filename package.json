@@ -41,7 +41,8 @@
   "scripts": {
     "selftest": "python3 -u server/linux_desktop_mcp.py --selftest",
     "status": "python3 -u server/linux_desktop_mcp.py --status",
-    "check": "node --check index.js && python3 -m py_compile server/*.py && npm pack --dry-run"
+    "check": "node --check index.js && python3 -m py_compile server/*.py && npm pack --dry-run && node scripts/check-changelog.mjs",
+    "prepublishOnly": "node scripts/check-changelog.mjs"
   },
   "engines": {
     "node": ">=20"

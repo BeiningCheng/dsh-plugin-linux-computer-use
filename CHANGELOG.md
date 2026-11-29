@@ -8,8 +8,19 @@
   `threshold` for `frames` consecutive polls, i.e. the spinner stopped); a top-level `region` is
   handed to the screen conditions.
 - Timeout still answers instead of throwing: `{satisfied: false, polls, waited_ms, state}`.
-- server 1.7.0; 40 unit/integration tests (11 new) covering the tool surface, the timeout path and
-  the stability counter.
+- Accessibility got safer defaults after gnome-shell crashed twice while serving AT-SPI queries
+  (the backtrace sits inside `libatk-bridge` → `g_object_ref` on a dead object, so the queries are
+  the trigger, not the cause):
+  - `DSH_LINUX_CU_A11Y=off` turns every accessibility call into a clear error; screenshots,
+    coordinate clicks and input keep working.
+  - `desktop_status` no longer walks the tree: it reports whether the bus answers, and counts
+    applications only with `probe_a11y: true`.
+  - Application enumeration is capped (`DSH_LINUX_CU_A11Y_APPS`, default 24) so a busy desktop is
+    not scanned in one burst.
+  - `watch` gives every condition check a deadline, so a hung portal call reports
+    `"the check did not answer within Xs"` instead of stalling for 75 seconds.
+- server 1.7.1; 42 unit/integration tests covering the tool surface, the timeout path, the
+  stability counter and the accessibility defaults.
 
 ## 0.7.2 - 2026-11-28
 

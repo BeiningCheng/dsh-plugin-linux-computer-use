@@ -86,6 +86,18 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 
 测试驱动的是**真实的 stdio server**，不是 mock：起一个子进程、发 JSON-RPC、读回应，跟 DSH 接进来时走的是同一条路。
 
+## 如果 GNOME 崩了（重要）
+
+这台机器上出现过两次 `gnome-shell` 段错误，栈落在 `libatk-bridge` 里（`g_object_ref` 拿到已释放的对象）——也就是说，**响应无障碍查询时崩溃**，查询本身不是唯一原因，但确实是触发点。我们的插件是这里最重的 AT-SPI 客户端，所以默认值改得更保守：
+
+| 开关 | 作用 |
+| --- | --- |
+| `DSH_LINUX_CU_A11Y=off` | 完全关闭无障碍：`ui_*`、`window_list`、`window_activate` 报明确错误；截图、坐标点击、输入照常 |
+| `desktop_status` | 默认只报「无障碍总线通不通」，不再遍历应用树；要数量就传 `probe_a11y: true` |
+| `DSH_LINUX_CU_A11Y_APPS=24` | 一次最多枚举多少个应用，避免在窗口很多的桌面上一次性扫全树 |
+
+想彻底避开风险就设 `DSH_LINUX_CU_A11Y=off` 再重启 dsh web；想保留 `ui_find` 这类能力就保持默认，但注意频繁 `ui_tree` 是有代价的。
+
 ## 已知限制（重要，别踩坑）
 
 - **Chromium / Electron / Qt 应用（Chrome、VS Code、微信、WPS、Bitwarden）暴露的 UI 树是空的**——这是平台事实，不是 bug。它们只能靠"截屏 + 坐标点击"，窗口一动就得重新截图。原生 GTK 应用用 `ui_find` + `ui_action` 很稳。

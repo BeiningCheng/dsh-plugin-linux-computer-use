@@ -15,6 +15,8 @@ unresponsive application must not hang the whole server.
 
 from __future__ import annotations
 
+import os
+
 import subprocess
 import sys
 import time
@@ -64,6 +66,23 @@ def a11y_reachable() -> bool:
 class A11yError(RuntimeError):
     """The accessibility tree could not be read or the element is gone."""
 
+
+
+def enabled() -> bool:
+    """Accessibility work is opt-out: some GNOME versions crash while serving it.
+
+    DSH_LINUX_CU_A11Y=off turns every AT-SPI call into a clear error, which is the
+    only sane answer when querying the tree can take the whole shell down.
+    """
+    return os.environ.get("DSH_LINUX_CU_A11Y", "").strip().lower() not in ("off", "0", "false", "no")
+
+
+def disabled_error() -> "A11yError":
+    return A11yError(
+        "accessibility is disabled (DSH_LINUX_CU_A11Y=off): ui_* tools, window_list and "
+        "window_activate cannot see applications. Screenshots, clicks by coordinate and "
+        "input still work; unset the variable and restart dsh web to turn it back on."
+    )
 
 def _count_nodes(node: dict) -> int:
     """How many nodes this subtree actually carries (after filtering)."""
@@ -163,6 +182,8 @@ class A11y:
     def start(self) -> None:
         if self._started:
             return
+        if not enabled():
+            raise disabled_error()
         # libatspi aborts the whole process (dbind-ERROR) when the session bus
         # is gone, which is exactly what happens after the user logs out and
         # back in while this server keeps running. Check first so the tools can
@@ -236,7 +257,11 @@ class A11y:
             raise A11yError(f"cannot enumerate applications: {error}") from error
         found = []
         self._apps.clear()
-        for index in range(count):
+        # Every application costs a round trip on the a11y bus, and a shell that
+        # crashes while serving one of them takes the desktop with it, so a busy
+        # desktop is enumerated up to a cap instead of all at once.
+        limit = max(1, min(count, int(os.environ.get("DSH_LINUX_CU_A11Y_APPS", "24"))))
+        for index in range(limit):
             try:
                 app = desktop.get_child_at_index(index)
             except Exception:  # noqa: BLE001

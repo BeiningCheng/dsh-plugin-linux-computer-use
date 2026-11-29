@@ -97,6 +97,17 @@ class ValidationTest(unittest.TestCase):
         for word in ("window", "file", "screenshot_changed", "idle_at_least"):
             self.assertIn(word, text)
 
+    def test_status_does_not_walk_the_tree_by_default(self):
+        self.skip_if(not self.status.get("a11y"), "no accessibility report on this machine")
+        a11y = self.status["a11y"]
+        self.assertIn("enabled", a11y)
+        # A plain status call must stay cheap: counting applications is opt-in.
+        self.assertNotIn("apps_visible", a11y)
+        if a11y.get("reachable"):
+            is_error, probed = self.call("desktop_status", {"probe_a11y": True})
+            self.assertFalse(is_error, probed)
+            self.assertIn("apps_visible", probed["a11y"])
+
     def test_watch_returns_at_once_when_the_condition_already_holds(self):
         # A file that exists is satisfied on the first poll, with or without a desktop.
         is_error, payload = self.call("watch", {"condition": {"file": {"path": __file__}}, "timeout_ms": 1000})

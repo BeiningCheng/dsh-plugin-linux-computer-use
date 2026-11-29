@@ -35,6 +35,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 
@@ -47,7 +48,7 @@ import cu_sys  # noqa: E402
 import cu_unlock  # noqa: E402
 
 SERVER_NAME = "linux-desktop-mcp"
-SERVER_VERSION = "1.7.0"
+SERVER_VERSION = "1.7.1"
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 LOG_PATH = os.path.join(cu_display.CACHE_DIR, "server.log")
@@ -1169,6 +1170,30 @@ def _watch_condition(condition: dict, state: dict) -> tuple[bool, dict]:
     }
 
 
+def _bounded(call, timeout_s: float):
+    """Run call() with a deadline; return (value, None) or (None, TimeoutError).
+
+    The thread is a daemon, so a portal call that never answers cannot keep the
+    process alive; it is abandoned and its result is ignored.
+    """
+    box: dict = {}
+
+    def runner() -> None:
+        try:
+            box["value"] = call()
+        except BaseException as error:  # noqa: BLE001 - re-raised in the caller
+            box["error"] = error
+
+    thread = threading.Thread(target=runner, daemon=True)
+    thread.start()
+    thread.join(timeout_s)
+    if thread.is_alive():
+        return None, TimeoutError(f"the check did not answer within {timeout_s:.1f}s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value"), None
+
+
 def tool_watch(args: dict) -> dict:
     condition = args.get("condition")
     if not isinstance(condition, dict) or not condition:
@@ -1197,13 +1222,15 @@ def tool_watch(args: dict) -> dict:
     state: dict = {}
     while True:
         polls += 1
-        try:
-            satisfied, detail = _watch_condition(condition, state)
-        except ToolError:
-            raise
-        except Exception as error:  # noqa: BLE001
-            detail = {"error": str(error)}
-            satisfied = False
+        remaining = max(0.5, deadline - time.monotonic())
+        budget = min(max(2.0, interval_ms / 1000.0 * 3), remaining + 2.0, 20.0)
+        value, stall = _bounded(lambda: _watch_condition(condition, state), budget)
+        if stall is not None:
+            # A hung screenshot/portal call must not hold the whole call hostage:
+            # report it as the current state and keep counting down to the deadline.
+            satisfied, detail = False, {"error": str(stall)}
+        else:
+            satisfied, detail = value
         if satisfied or time.monotonic() >= deadline:
             break
         time.sleep(interval_ms / 1000.0)
@@ -1545,11 +1572,21 @@ def tool_desktop_status(args: dict) -> dict:
         "screencast_session_open": cu_display.ScreencastSession.shared().fd is not None,
         "gstreamer_pipewiresrc": _have_gst("pipewiresrc"),
     }
-    try:
-        apps = A11Y.apps(max_age=10.0)
-        status["a11y"] = {"apps_visible": len(apps)}
-    except cu_a11y.A11yError as error:
-        status["a11y"] = {"error": str(error)}
+    # Walking the tree is the expensive and (on some GNOME builds) dangerous part,
+    # so a plain status call only reports whether the bus answers. Pass
+    # probe_a11y=true when the number of applications is what you are after.
+    if cu_a11y.enabled():
+        reachable = cu_a11y.a11y_reachable()
+        if args.get("probe_a11y") and reachable:
+            try:
+                apps = A11Y.apps(max_age=2.0)
+                status["a11y"] = {"enabled": True, "reachable": True, "apps_visible": len(apps)}
+            except cu_a11y.A11yError as error:
+                status["a11y"] = {"enabled": True, "reachable": True, "error": str(error)}
+        else:
+            status["a11y"] = {"enabled": True, "reachable": reachable}
+    else:
+        status["a11y"] = {"enabled": False, "reachable": False}
     status["system"] = {
         "wl_clipboard": cu_sys.clipboard_available(),
         "notify_send": cu_sys.have("notify-send"),
@@ -2276,6 +2313,15 @@ TOOLS: list[dict] = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "probe_a11y": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Walk the accessibility tree to count visible applications. Costs a "
+                        "round trip per application, and some GNOME builds crash while serving "
+                        "those queries, so it is off by default."
+                    ),
+                },
                 "reset_input": {
                     "type": "boolean",
                     "description": (

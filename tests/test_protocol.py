@@ -60,6 +60,11 @@ class ProtocolTest(unittest.TestCase):
         for word in ("window", "window_active", "ui", "file", "screenshot_changed", "screenshot_stable", "idle_at_least"):
             self.assertIn(word, text)
 
+    def test_status_a11y_probe_is_opt_in(self):
+        properties = self.tools["desktop_status"]["inputSchema"]["properties"]
+        self.assertIn("probe_a11y", properties)
+        self.assertFalse(properties["probe_a11y"].get("default", False))
+
     def test_watch_is_read_only(self):
         # Waiting must never be able to inject input, so it takes no idle override.
         properties = self.tools["watch"]["inputSchema"].get("properties", {})

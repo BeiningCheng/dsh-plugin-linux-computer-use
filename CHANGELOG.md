@@ -19,6 +19,8 @@
     not scanned in one burst.
   - `watch` gives every condition check a deadline, so a hung portal call reports
     `"the check did not answer within Xs"` instead of stalling for 75 seconds.
+- Docs: `docs/ROADMAP.md` collects the backlog, the known limits and the adoption gap; README gained
+  the "if GNOME crashes" section above. The duplicated 0.1.1 heading in this file was merged.
 - server 1.7.1; 42 unit/integration tests covering the tool surface, the timeout path, the
   stability counter and the accessibility defaults.
 
@@ -191,9 +193,14 @@
   resolution, not both" and silently dropped every motion and button event, so
   clicks did nothing while the keyboard and the wheel kept working.
 
-## 0.1.1 - 2026-11-25
+- `desktop_status` gained `reset_input`, which recreates the virtual keyboard, pointer and
+  wheel devices; a compositor can stop honouring devices created before the desktop session
+  restarted, and this recovers without restarting the server.
+- The accessibility tree no longer takes the whole server down when AT-SPI is unreachable:
+  the reachability test runs in a throwaway child process, so a dead bus turns into a normal
+  tool error instead of a crash (logging out and back in used to kill it).
 
-- `desktop_status` gained `reset_input`, which recreates the virtual keyboard,
+, which recreates the virtual keyboard,
   pointer and wheel devices. The compositor can stop honouring devices that
   were created before the desktop session restarted, and this is the cheapest
   way to recover without restarting the server.

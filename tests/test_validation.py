@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import unittest
 
-from helpers import Server, ServerGone, ServerGone
+from helpers import Server, ServerGone
 
 
 class ValidationTest(unittest.TestCase):
@@ -96,6 +96,44 @@ class ValidationTest(unittest.TestCase):
         self.assertIn("condition must contain one of", text)
         for word in ("window", "file", "screenshot_changed", "idle_at_least"):
             self.assertIn(word, text)
+
+    def test_watch_returns_at_once_when_the_condition_already_holds(self):
+        # A file that exists is satisfied on the first poll, with or without a desktop.
+        is_error, payload = self.call("watch", {"condition": {"file": {"path": __file__}}, "timeout_ms": 1000})
+        self.assertFalse(is_error, payload)
+        self.assertTrue(payload["satisfied"])
+        self.assertEqual(payload["polls"], 1)
+
+    def test_watch_times_out_without_raising(self):
+        is_error, payload = self.call("watch", {
+            "condition": {"window": {"title": "no-such-window-for-the-tests"}},
+            "timeout_ms": 900,
+            "interval_ms": 200,
+        })
+        self.assertFalse(is_error, payload)
+        self.assertFalse(payload["satisfied"])
+        self.assertIn("windows", payload["state"])
+
+    def test_watch_rejects_an_unknown_condition(self):
+        text = self.expect_error("watch", {"condition": {"nothing": 1}})
+        self.assertIn("screenshot_stable", text)
+
+    def test_watch_needs_a_condition(self):
+        text = self.expect_error("watch", {})
+        self.assertIn("condition", text)
+
+    def test_watch_can_bring_back_the_frame(self):
+        self.skip_if(not self.has_display, "no display to capture on this machine")
+        is_error, payload = self.call("watch", {
+            "condition": {"file": {"path": __file__}},
+            "timeout_ms": 1000,
+            "image": True,
+            "max_width": 640,
+        })
+        self.assertFalse(is_error, payload)
+        shot = payload.get("shot") or {}
+        self.assertIn("width", shot)
+        self.assertLessEqual(shot["width"], 640)
 
     def test_sequence_needs_steps(self):
         text = self.expect_error("sequence", {"steps": []})

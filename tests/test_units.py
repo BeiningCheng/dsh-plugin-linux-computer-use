@@ -105,5 +105,59 @@ class CoordinateTest(unittest.TestCase):
         self.assertEqual(mcp._to_logical(10, 10, "logical"), (10, 10))
 
 
+class WatchConditionTest(unittest.TestCase):
+    """screenshot_stable has to remember the previous poll, so it is pure logic."""
+
+    def setUp(self):
+        self._real = mcp._region_signature
+
+    def tearDown(self):
+        mcp._region_signature = self._real
+
+    def _grids(self, *grids):
+        queue = list(grids)
+
+        def reader(region, cells=12):
+            return queue.pop(0) if queue else grids[-1]
+
+        mcp._region_signature = reader
+
+    def test_needs_a_baseline_first(self):
+        self._grids([10, 10, 10])
+        state: dict = {}
+        satisfied, detail = mcp._watch_condition({"screenshot_stable": {"frames": 1}}, state)
+        self.assertFalse(satisfied)
+        self.assertTrue(detail["baseline"])
+
+    def test_counts_consecutive_identical_frames(self):
+        self._grids([10, 10], [10, 10], [10, 10], [10, 10])
+        state: dict = {}
+        mcp._watch_condition({"screenshot_stable": {"frames": 2}}, state)   # baseline
+        first, detail = mcp._watch_condition({"screenshot_stable": {"frames": 2}}, state)
+        self.assertFalse(first)
+        self.assertEqual(detail["stable_frames"], 1)
+        second, detail = mcp._watch_condition({"screenshot_stable": {"frames": 2}}, state)
+        self.assertTrue(second)
+        self.assertEqual(detail["stable_frames"], 2)
+
+    def test_a_change_resets_the_counter(self):
+        self._grids([0, 0], [0, 0], [255, 255], [255, 255], [255, 255])
+        state: dict = {}
+        condition = {"screenshot_stable": {"frames": 1, "threshold": 0.02}}
+        mcp._watch_condition(condition, state)          # baseline 0
+        settled, _ = mcp._watch_condition(condition, state)
+        self.assertTrue(settled)                        # 0 -> 0
+        changed, detail = mcp._watch_condition(condition, state)
+        self.assertFalse(changed)                       # jumped to 255
+        self.assertEqual(detail["stable_frames"], 0)
+
+    def test_stable_and_other_conditions_do_not_mix(self):
+        # Without the key it must behave exactly like _check_condition. A file that
+        # exists is true on a headless runner too, unlike idle_at_least.
+        satisfied, detail = mcp._watch_condition({"file": {"path": __file__}}, {})
+        self.assertTrue(satisfied)
+        self.assertIn("bytes", detail)
+
+
 if __name__ == "__main__":
     unittest.main()

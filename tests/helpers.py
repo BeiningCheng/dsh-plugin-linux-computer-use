@@ -17,10 +17,6 @@ class ServerGone(RuntimeError):
     """The server process died before answering (no session, no bus, ...)."""
 
 
-class ServerGone(RuntimeError):
-    """The server process died: a desktop service it needs is not available."""
-
-
 class Server:
     """Spawn the real server and talk to it over stdio, exactly like DSH does."""
 

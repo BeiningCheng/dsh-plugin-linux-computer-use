@@ -12,7 +12,7 @@ EXPECTED_TOOLS = {
     "scroll", "pointer_button", "key", "type_text", "clipboard_get", "clipboard_set",
     "process_list", "process_kill", "launch_app", "settings_get", "settings_set",
     "settings_list_keys", "notify", "window_list", "window_rect", "window_activate",
-    "display_info", "desktop_status", "wait_until", "sequence",
+    "display_info", "desktop_status", "wait_until", "watch", "sequence",
 }
 
 INJECTING = {
@@ -50,6 +50,20 @@ class ProtocolTest(unittest.TestCase):
         properties = self.tools["screenshot"]["inputSchema"]["properties"]
         for key in ("region", "scale", "monitor", "window", "window_app", "ref", "marks", "marks_limit"):
             self.assertIn(key, properties)
+
+    def test_watch_schema(self):
+        properties = self.tools["watch"]["inputSchema"]["properties"]
+        for key in ("condition", "timeout_ms", "interval_ms", "image", "region", "scale", "max_width"):
+            self.assertIn(key, properties)
+        condition = properties["condition"]
+        text = (condition.get("description") or "") + self.tools["watch"]["description"]
+        for word in ("window", "window_active", "ui", "file", "screenshot_changed", "screenshot_stable", "idle_at_least"):
+            self.assertIn(word, text)
+
+    def test_watch_is_read_only(self):
+        # Waiting must never be able to inject input, so it takes no idle override.
+        properties = self.tools["watch"]["inputSchema"].get("properties", {})
+        self.assertNotIn("allow_active_input", properties)
 
     def test_wait_until_documents_every_condition(self):
         condition = self.tools["wait_until"]["inputSchema"]["properties"]["condition"]

@@ -1,3 +1,16 @@
+## 0.8.0 - 2026-11-29
+
+- New `watch` tool: the polling loop now runs **inside the server**. Instead of "screenshot, look,
+  screenshot, look" (each round trip re-sending the whole conversation), one `watch` call waits for
+  a condition and answers once — optionally with the final frame (`image: true`), so "wait for the
+  page, then look at it" is a single call.
+- `watch` takes every `wait_until` condition plus `screenshot_stable` (the same slice stays within
+  `threshold` for `frames` consecutive polls, i.e. the spinner stopped); a top-level `region` is
+  handed to the screen conditions.
+- Timeout still answers instead of throwing: `{satisfied: false, polls, waited_ms, state}`.
+- server 1.7.0; 40 unit/integration tests (11 new) covering the tool surface, the timeout path and
+  the stability counter.
+
 ## 0.7.2 - 2026-11-28
 
 - `window_rect` and `screenshot {window}` now measure only windows that are actually on screen.

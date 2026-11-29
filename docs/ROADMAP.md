@@ -5,7 +5,7 @@
 
 ## 1. 下一个版本（0.8）
 
-- [ ] **`watch` 工具（把轮询搬进 server）**：一次调用里连续观察，条件满足才返回，模型侧只有 1 次往返。
+- [x] **`watch` 工具（把轮询搬进 server）** — 0.8.0 已发布：一次调用里连续观察，条件满足才返回，模型侧只有 1 次往返。
   - 签名草案：`watch {condition, interval_ms=500, timeout_ms=60000, image=false, region?}` → `{satisfied, waited_ms, polls, state, shot?}`
   - 条件复用现有 `wait_until` 的六种（window / window_active / ui / file / screenshot_changed / idle_at_least），再加一种 `screenshot_stable`（连续两帧哈希相同 = 动画停了）
   - 与 `wait_until` 的区别：`wait_until` 只观察不截图；`watch` 可以把「最后一帧」一起带回（`image: true`），于是「等页面加载完 → 看一眼 → 动手」变成一次调用

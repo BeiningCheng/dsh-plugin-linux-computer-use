@@ -47,7 +47,7 @@ import cu_sys  # noqa: E402
 import cu_unlock  # noqa: E402
 
 SERVER_NAME = "linux-desktop-mcp"
-SERVER_VERSION = "1.6.2"
+SERVER_VERSION = "1.7.0"
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 LOG_PATH = os.path.join(cu_display.CACHE_DIR, "server.log")
@@ -957,6 +957,9 @@ def tool_window_activate(args: dict) -> dict:
 
 WAIT_CONDITIONS = ("window", "window_active", "ui", "file", "screenshot_changed", "idle_at_least")
 
+# watch can also decide "the screen stopped changing", which needs the previous frame.
+WATCH_CONDITIONS = WAIT_CONDITIONS + ("screenshot_stable",)
+
 
 def _region_signature(region: tuple[float, float, float, float] | None, cells: int = 12) -> list[int]:
     """A tiny luminance grid of one slice of the screen, for "did it change?" checks."""
@@ -1126,6 +1129,110 @@ def tool_wait_until(args: dict) -> dict:
         "condition": condition,
         "state": detail,
     }
+
+
+def _watch_condition(condition: dict, state: dict) -> tuple[bool, dict]:
+    """_check_condition plus screenshot_stable, which compares against the previous poll."""
+    if "screenshot_stable" not in condition:
+        return _check_condition(condition, state)
+    spec = condition["screenshot_stable"]
+    if spec is True or spec is None:
+        spec = {}
+    if not isinstance(spec, dict):
+        raise ToolError(
+            'condition.screenshot_stable must be an object such as '
+            '{"region": {"x": 0, "y": 0, "width": 600, "height": 400}, "threshold": 0.02, "frames": 2}'
+        )
+    region = _parse_region(spec.get("region"))
+    if region is None and spec.get("monitor"):
+        _connector, region = _resolve_monitor(spec.get("monitor"))
+    threshold = float(spec.get("threshold", 0.02))
+    wanted = max(1, min(int(spec.get("frames", 2)), 10))
+    grid = _region_signature(region, int(spec.get("cells", 12)))
+    if not grid:
+        return False, {"error": "could not read the screen slice"}
+    previous = state.get("stable_signature")
+    state["stable_signature"] = grid
+    if previous is None:
+        return False, {"baseline": True, "frames_needed": wanted}
+    distance = _grid_distance(previous, grid)
+    if distance < threshold:
+        state["stable_frames"] = int(state.get("stable_frames", 0)) + 1
+    else:
+        state["stable_frames"] = 0
+    frames = int(state.get("stable_frames", 0))
+    return frames >= wanted, {
+        "difference": round(distance, 4),
+        "threshold": threshold,
+        "stable_frames": frames,
+        "frames_needed": wanted,
+    }
+
+
+def tool_watch(args: dict) -> dict:
+    condition = args.get("condition")
+    if not isinstance(condition, dict) or not condition:
+        raise ToolError(
+            "watch needs a condition object, for example "
+            '{"screenshot_stable": {"frames": 2}} or {"window": {"title": "Build finished"}}'
+        )
+    if not set(WATCH_CONDITIONS).intersection(condition):
+        raise ToolError(
+            "condition must contain one of: " + ", ".join(WATCH_CONDITIONS)
+            + " (got " + repr(sorted(condition)) + ")"
+        )
+    # A top-level region is the natural place to say "watch this slice"; hand it to
+    # the two screen conditions when they did not name one themselves.
+    for key in ("screenshot_changed", "screenshot_stable"):
+        spec = condition.get(key)
+        if isinstance(spec, dict) and not spec.get("region") and not spec.get("monitor") and args.get("region"):
+            spec["region"] = args["region"]
+    timeout_ms = max(100, min(int(args.get("timeout_ms", 60000)), 600000))
+    interval_ms = max(100, min(int(args.get("interval_ms", 500)), 5000))
+    started = time.monotonic()
+    deadline = started + timeout_ms / 1000.0
+    polls = 0
+    satisfied = False
+    detail: dict = {}
+    state: dict = {}
+    while True:
+        polls += 1
+        try:
+            satisfied, detail = _watch_condition(condition, state)
+        except ToolError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            detail = {"error": str(error)}
+            satisfied = False
+        if satisfied or time.monotonic() >= deadline:
+            break
+        time.sleep(interval_ms / 1000.0)
+    payload = {
+        "satisfied": satisfied,
+        "waited_ms": int((time.monotonic() - started) * 1000),
+        "polls": polls,
+        "timeout_ms": timeout_ms,
+        "interval_ms": interval_ms,
+        "condition": condition,
+        "state": detail,
+    }
+    content: list[dict] = []
+    if bool(args.get("image", False)):
+        shot_args = {
+            key: args[key]
+            for key in ("region", "scale", "max_width", "monitor", "ref", "window", "window_app", "marks", "marks_limit")
+            if key in args
+        }
+        try:
+            shot = tool_screenshot(shot_args)
+            content.append(shot["content"][0])
+            payload["shot"] = json.loads(shot["content"][1]["text"])
+        except ToolError as error:
+            # The wait itself is still worth reporting: a locked screen cannot be
+            # captured, but "the window appeared" may be exactly what was asked.
+            payload["image_error"] = str(error)
+    content.append({"type": "text", "text": json.dumps(payload, ensure_ascii=False, default=str)})
+    return {"content": content}
 
 
 def _window_geometry(match: dict) -> tuple[dict | None, str]:
@@ -2103,6 +2210,53 @@ TOOLS: list[dict] = [
             "required": ["condition"],
         },
         "handler": tool_wait_until,
+    },
+    {
+        "name": "watch",
+        "description": (
+            "Wait inside the server instead of round-tripping: poll a condition every interval_ms "
+            "until it holds (or timeout_ms passes) and answer once, optionally with the final frame. "
+            "Use it while a page loads, an animation ends or a download finishes: one call instead of a "
+            "loop of screenshot/read calls, so the conversation is not re-sent while waiting. Conditions "
+            "are the ones wait_until takes, plus screenshot_stable (the same slice looks identical for "
+            "`frames` consecutive polls, i.e. the animation stopped)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "condition": {
+                    "type": "object",
+                    "description": (
+                        'One of: {"window": {"title": "...", "app": "...", "exists": true}}, '
+                        '{"window_active": "Chrome"}, {"ui": {"app": "...", "name": "...", "role": "..."}}, '
+                        '{"file": {"path": "~/Downloads/x.zip", "min_bytes": 1048576, "stable_ms": 800}}, '
+                        '{"screenshot_changed": {"region": {...}, "threshold": 0.02}}, '
+                        '{"screenshot_stable": {"region": {...}, "threshold": 0.02, "frames": 2}}, '
+                        '{"idle_at_least": 60000}. A region given here at the top level is used by the '
+                        'two screen conditions when they do not name one.'
+                    ),
+                },
+                "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "default": 60000},
+                "interval_ms": {"type": "integer", "minimum": 100, "maximum": 5000, "default": 500},
+                "image": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Attach the final frame (region/scale/max_width/monitor/ref/window are honoured), "
+                        "so the next step does not need its own screenshot. On timeout the last frame is "
+                        "exactly what you want to look at."
+                    ),
+                },
+                "region": {"type": "object", "description": "Slice for the final frame, in logical pixels."},
+                "scale": {"type": "number"},
+                "max_width": {"type": "integer"},
+                "monitor": {"type": "string"},
+                "marks": {"type": "boolean"},
+                "marks_limit": {"type": "integer"},
+            },
+            "required": ["condition"],
+        },
+        "handler": tool_watch,
     },
     {
         "name": "display_info",

@@ -48,7 +48,7 @@ import cu_sys  # noqa: E402
 import cu_unlock  # noqa: E402
 
 SERVER_NAME = "linux-desktop-mcp"
-SERVER_VERSION = "1.7.1"
+SERVER_VERSION = "1.7.2"
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 LOG_PATH = os.path.join(cu_display.CACHE_DIR, "server.log")
@@ -121,6 +121,9 @@ def _stamp_injection() -> None:
 
 
 def _guard_input(what: str, args: dict | None = None) -> None:
+    # Any input we are about to inject can change the tree, so cached reads are
+    # dropped before it happens rather than after (a crash must not leave them).
+    _read_cache_clear()
     """Refuse to inject input while the session is locked or the user is active.
 
     A locked GNOME session keeps the password field focused, so a stray click
@@ -530,6 +533,32 @@ def tool_ui_apps(args: dict) -> dict:
     return {"applications": apps, "count": len(apps)}
 
 
+# Reading the accessibility tree costs one D-Bus round trip per node, and it is the
+# expensive part of a screenshot-free workflow. Reads are therefore memoised until
+# the next input action, which is the only thing that can change the tree behind our
+# back; the TTL is a safety net for changes the desktop makes on its own.
+READ_CACHE_MS = int(os.environ.get("DSH_LINUX_CU_READ_CACHE_MS", "3000"))
+_READ_CACHE: dict = {}
+
+
+def _read_cache_clear() -> None:
+    _READ_CACHE.clear()
+
+
+def _read_cached(key: str, factory):
+    """Return (payload, served_from_cache) for a read-only accessibility call."""
+    ttl = READ_CACHE_MS / 1000.0
+    now = time.monotonic()
+    if ttl > 0:
+        hit = _READ_CACHE.get(key)
+        if hit is not None and now - hit[0] < ttl:
+            return json.loads(json.dumps(hit[1])), True
+    payload = factory()
+    if ttl > 0:
+        _READ_CACHE[key] = (now, json.loads(json.dumps(payload)))
+    return payload, False
+
+
 def tool_ui_tree(args: dict) -> dict:
     app = args.get("app")
     depth = max(1, min(int(args.get("max_depth", 3)), 8))
@@ -540,9 +569,21 @@ def tool_ui_tree(args: dict) -> dict:
     if roles is not None and not isinstance(roles, list):
         raise ToolError("roles must be a list of role name fragments, e.g. [\"push button\", \"entry\"]")
     compact = bool(args.get("compact", False))
-    snapshot = A11Y.snapshot(app=app, max_depth=depth, max_nodes=nodes,
-                             roles=[str(item) for item in roles] if roles else None,
-                             compact=compact)
+    key = "ui_tree|" + json.dumps(
+        {"app": app, "depth": depth, "nodes": nodes,
+         "roles": [str(item) for item in roles] if roles else None, "compact": compact},
+        sort_keys=True, default=str,
+    )
+    if args.get("refresh"):
+        _read_cache_clear()
+    snapshot, cached = _read_cached(
+        key,
+        lambda: A11Y.snapshot(app=app, max_depth=depth, max_nodes=nodes,
+                              roles=[str(item) for item in roles] if roles else None,
+                              compact=compact),
+    )
+    if cached:
+        snapshot["cached"] = True
     if snapshot["nodes_used"] <= 3 and snapshot["applications"]:
         snapshot["hint"] = (
             "the application exposes (almost) no accessibility nodes: Chromium, "
@@ -553,13 +594,29 @@ def tool_ui_tree(args: dict) -> dict:
 
 
 def tool_ui_find(args: dict) -> dict:
-    hits = A11Y.find(
-        query=args.get("query"),
-        role=args.get("role"),
-        app=args.get("app"),
-        limit=max(1, min(int(args.get("limit", 20)), 100)),
+    limit = max(1, min(int(args.get("limit", 20)), 100))
+    key = "ui_find|" + json.dumps(
+        {"query": args.get("query"), "role": args.get("role"),
+         "app": args.get("app"), "limit": limit},
+        sort_keys=True, default=str,
     )
-    return {"matches": hits, "count": len(hits)}
+    if args.get("refresh"):
+        _read_cache_clear()
+    payload, cached = _read_cached(
+        key,
+        lambda: {
+            "matches": A11Y.find(
+                query=args.get("query"),
+                role=args.get("role"),
+                app=args.get("app"),
+                limit=limit,
+            )
+        },
+    )
+    payload["count"] = len(payload.get("matches") or [])
+    if cached:
+        payload["cached"] = True
+    return payload
 
 
 def tool_ui_describe(args: dict) -> dict:
@@ -918,7 +975,7 @@ def tool_window_activate(args: dict) -> dict:
     # and Super+Tab to switching applications, so both are worth trying. A
     # combination that changes nothing on its first press is not bound here (or
     # the application has a single window), so move on instead of cycling.
-    for combo in ("alt+Tab", "super+Tab"):
+    for combo in ("alt+Tab", "super+Tab", "super+grave"):
         try:
             before = _active_titles()
             for index in range(cycles):
@@ -1875,6 +1932,16 @@ TOOLS: list[dict] = [
                     "default": False,
                     "description": "Drop rect, states and text previews; keep ref, role, name and actions.",
                 },
+                "refresh": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Ignore the read cache and walk the tree again. Reads are cached until the "
+                        "next click/key/text (or 3s, DSH_LINUX_CU_READ_CACHE_MS), so an unchanged "
+                        "window answers instantly; set this after something changed the UI by "
+                        "other means."
+                    ),
+                },
             },
         },
         "handler": tool_ui_tree,
@@ -1892,6 +1959,7 @@ TOOLS: list[dict] = [
                 "role": {"type": "string", "description": "Role filter, e.g. 'push button', 'text', 'entry'."},
                 "app": {"type": "string", "description": "Restrict to one application (substring match)."},
                 "limit": {"type": "integer", "default": 20, "minimum": 1, "maximum": 100},
+                "refresh": {"type": "boolean", "default": False, "description": "Ignore the read cache (see ui_tree)."},
             },
         },
         "handler": tool_ui_find,

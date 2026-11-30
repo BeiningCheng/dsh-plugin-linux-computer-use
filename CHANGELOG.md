@@ -21,7 +21,15 @@
     `"the check did not answer within Xs"` instead of stalling for 75 seconds.
 - Docs: `docs/ROADMAP.md` collects the backlog, the known limits and the adoption gap; README gained
   the "if GNOME crashes" section above. The duplicated 0.1.1 heading in this file was merged.
-- server 1.7.1; 42 unit/integration tests covering the tool surface, the timeout path, the
+- `ui_tree` and `ui_find` memoise their result until the next synthetic input (or
+  `DSH_LINUX_CU_READ_CACHE_MS`, default 3s), so "look at the tree, find an element, look again"
+  costs one walk instead of three; any click/key/text drops the cache first, and `refresh: true`
+  bypasses it. Answers carry `"cached": true` when they did not touch the desktop.
+- `window_activate` also cycles `Super+`` (switch windows of the current application), the
+  combination that was missing when a window was neither on X11 nor reachable by Super+Tab.
+- README: hidden/minimised windows now documented as an explicit refusal (`rect: null`,
+  `kind: "hidden"`) instead of a silently wrong rectangle.
+- server 1.7.2; 47 unit/integration tests covering the tool surface, the timeout path, the
   stability counter and the accessibility defaults.
 - `npm publish` now refuses to run when CHANGELOG.md has no entry for the version in package.json
   (`scripts/check-changelog.mjs`, wired as `prepublishOnly` and into `npm run check`), so a release

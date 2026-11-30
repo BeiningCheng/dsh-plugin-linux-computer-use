@@ -24,7 +24,7 @@ English summary at the bottom.
 | "注册表"类比 | `gsettings` / dconf |
 | 通知 | `notify-send` |
 | 显示器信息 | Mutter `DisplayConfig`（坐标换算、多屏） |
-| 窗口操作 | `window_list` 列出标题与是否 `active`；`window_rect` 给出某个窗口的屏幕矩形（按标题或应用名取，原生 Wayland 窗口会如实返回 `null`）；`window_activate` 按标题子串把窗口抬到前台——XWayland 走 `xdotool`，原生 Wayland 用 Alt+Tab / Super+Tab 循环并以无障碍树校验（GNOME 下 Alt+Tab 只切本应用窗口，Super+Tab 才切应用），返回里会说明这次用的是哪条路 |
+| 窗口操作 | `window_list` 列出标题与是否 `active`；`window_rect` 给出某个窗口的屏幕矩形（按标题或应用名取，原生 Wayland 窗口会如实返回 `null`）；`window_activate` 按标题子串把窗口抬到前台——XWayland 走 `xdotool`，原生 Wayland 用 Alt+Tab / Super+Tab / Super+` 循环并以无障碍树校验（GNOME 下 Alt+Tab 只切本应用窗口，Super+Tab 切应用，Super+` 切同一应用的窗口），返回里会说明这次用的是哪条路 |
 | 观察等待 | `watch` 把轮询放进 server：一次调用里按 `interval_ms` 反复观察，条件满足或超时才返回，可选 `image: true` 顺手带回最后一帧（所以「等加载完 → 看一眼 → 动手」是一次调用而不是三次）；条件除 `wait_until` 支持的六种外，多一个 `screenshot_stable`（同一块画面连续 `frames` 次几乎不变 = 动画停了） |
 | 等待条件 | `wait_until` 轮询直到满足条件：窗口出现/消失、某个窗口变成前台、某个 UI 节点出现、文件长到指定大小并停止变化（下载完成）、某块区域的像素发生变化（转圈结束、页面加载完）、或用户空闲满多少毫秒；超时返回 `satisfied: false` 与最后一轮观察到的状态，不抛错 |
 
@@ -62,18 +62,20 @@ sudo ./linux-computer-use-prep.sh --verify   # 不需要 sudo
 
 开着插件但没开 Computer Use 时也可以先跑 `linux_mcp_doctor`（不需要 MCP 在线），它会逐项告诉你缺什么、怎么补。
 
-## 第三招：一次调用跑一整段流程
+## 少绕几圈：一次调用跑一整段流程
 
 `sequence` 把多个工具合成一次调用：`{"steps": [{"op": "window_activate", "args": {"title": "嘉立创"}}, {"op": "click", "args": {"text": "保存"}}, {"op": "screenshot", "args": {"region": {...}, "scale": 1}}]}`。
 
 回复是每步的 `{step, op, ok, ms, error?}` 加**最后一步**的输出（含图片），所以上面这段从 4 次模型往返变成 1 次。注入类步骤不必逐个写 `allow_active_input`，在最外层给 `true` 即可；某步允许失败就设 `stop_on_error: false`。
 
-## 省钱与提速的两招
+## 省钱与提速的四招
 
 - **`ui_tree` 先过滤再读**：`roles: ["push button", "entry"]` 只保留你要的节点类型，祖先会折叠成 `ref`/`role`/`name` 的路径；再加 `compact: true` 去掉 rect/states/text。实测同一屏 140 节点/10.2 KB → 20 节点/0.85 KB。
 - **`screenshot` 用 `region` + `scale: 1.0`**：先在 4480×1440 原图上裁剪再缩放，小字才清楚，token 也只有整屏的三分之一。
 - **看不清哪个能点就用 `marks: true`**：截图会围上带编号的框，同时返回 `marks: [{id, ref, role, name, x, y, width, height}]`（坐标已经是截图像素）。之后 `click_ref {"ref": "e42"}` 直接点，不需要自己算坐标。
   - **注意（GNOME Wayland 实测）**：GTK 4 与 Chromium 的窗口**不向 AT-SPI 报告屏幕矩形**，这时画不出框，`marks` 会是空数组，改为返回 `clickable: [{ref, role, name}]`。对这些元素 `click_ref` 走的是无障碍的「点击」动作（不需要坐标）；没有动作的控件只能靠 `screenshot` + 坐标点击。Chrome 更是只暴露 `application` 与 `frame`，网页里的元素请优先用 `browser_*`（DOM）。
+
+- **读操作有缓存**：`ui_tree` / `ui_find` 的结果会缓存到「下一次输入」为止（或 3 秒，可用 `DSH_LINUX_CU_READ_CACHE_MS` 调），所以「先看树 → 再找元素 → 再看一遍」不会重复走一遍 D-Bus。缓存只在有任何点击/按键/输入时失效，因为那是唯一能背着你改界面的动作；界面被别的东西改了就用 `refresh: true` 强制重读。响应里带 `"cached": true` 就说明这次没真去问桌面。
 
 ## 测试
 
@@ -82,9 +84,10 @@ cd dsh-bundle-linux-computer-use
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-29 个用例，覆盖三件事：**工具面**（33 个工具的名字、每个工具的 schema、注入类工具必须带 `allow_active_input`）、**参数校验的报错文案**（无效 region/scale/monitor/condition 要给下一步提示）、以及**纯逻辑**（`_window_geometry` 的四种 xdotool 情形、`_parse_region`、`screenshot` 像素↔逻辑坐标换算）。不需要图形会话、不需要 `/dev/uinput`，所以 GitHub Actions 上直接跑（见的 `.github/workflows/tests.yml`）。
+47 个用例，覆盖四件事：**工具面**（33 个工具的名字、每个工具的 schema、注入类工具必须带 `allow_active_input`）、**参数校验的报错文案**（无效 region/scale/monitor/condition 要给下一步提示）、以及**纯逻辑**（`_window_geometry` 的四种 xdotool 情形、`_parse_region`、`screenshot` 像素↔逻辑坐标换算、`watch` 的稳定性计数、读缓存）。不需要图形会话、不需要 `/dev/uinput`，所以 GitHub Actions 上直接跑（见的 `.github/workflows/tests.yml`）。
 
 测试驱动的是**真实的 stdio server**，不是 mock：起一个子进程、发 JSON-RPC、读回应，跟 DSH 接进来时走的是同一条路。
+
 
 ## 如果 GNOME 崩了（重要）
 
@@ -105,6 +108,7 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 - 截屏必须走 portal：第一次会弹一次系统授权框（GNOME 记住你的选择），之后每次截图静默、约 0.5 秒。ScreenCast 流式路径（`DSH_LINUX_CU_SCREENCAST=1` 可强制）在 GNOME 46 上画面静止时不产帧，只当兜底。
 - **锁屏时只截图、不注入**：服务器会向 `org.gnome.ScreenSaver.GetActive` 查询锁屏状态，处于锁屏时 `click` / `key` / `type_text` 等全部拒绝执行（锁屏焦点在密码框上，误打就会往密码里塞字符），`screenshot` 仍可用。`desktop_status` 的 `session.locked` 会告诉你当前状态。
 - **你在用电脑时也不注入**：服务器用 `org.gnome.Mutter.IdleMonitor.GetIdletime` 查空闲时间，最近 60 秒内有键鼠动作就拒绝点击/输入（否则自动化会和你抢光标）。这一条可以放行：工具参数带 `allow_active_input: true`（模型在你明确让它代操作时会带），或设环境变量 `DSH_LINUX_CU_ALLOW_ACTIVE_INPUT=1`；阈值用 `DSH_LINUX_CU_IDLE_GUARD_MS` 调（默认 `60000`）。截图、读 UI 树、读文件不受影响。`desktop_status` 的 `session.idle_ms` 就是当前空闲毫秒数。
+- **最小化/隐藏的窗口会被明明拒绝**：`window_rect` 对它们返回 `rect: null` 加 `kind: "hidden"`，`screenshot {window: ...}` 直接报错并提示先抬到前台。X11 会一直记着窗口的老位置，照那个位置截图只会截到壁纸，所以宁可报错也不给你一张错的图。
 - **原生 Wayland 窗口没法被 X11 抬起**：Chrome、GNOME 自家应用在 `xdotool search` 里完全不存在，`window_activate` 对它们会用 Alt+Tab（本应用内切窗口）与 Super+Tab（切应用）循环，需要 uinput 键盘可用。如果三条路都失败，返回 `activated: false` 与 `tried` 明细，而不是假装成功。
 - **只想截某一块屏，就传 `monitor`**：`{"monitor": "eDP-1", "scale": 1.0}`（或 `"primary"`）直接按连接器名截整块显示器，不用自己加 `x` 偏移；和 `region`/`ref` 互斥，返回值里会带 `monitor: {connector, x, y, width, height}`。
 - **截图要看清小字就用 `region`**：整屏 4480×1440 缩到 1400 宽，11px 的小字会糊成一团；传 `{"region": {"x":120,"y":140,"width":900,"height":620}, "scale":1.0}` 只截那块、按原尺寸返回，既清楚又省 token。`space: "screenshot"` 会自动加回偏移，不用自己算。

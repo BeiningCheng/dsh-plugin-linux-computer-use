@@ -159,5 +159,61 @@ class WatchConditionTest(unittest.TestCase):
         self.assertIn("bytes", detail)
 
 
+class ReadCacheTest(unittest.TestCase):
+    """Reads are memoised until the next input action."""
+
+    def setUp(self):
+        self._ttl = mcp.READ_CACHE_MS
+        mcp._read_cache_clear()
+
+    def tearDown(self):
+        mcp.READ_CACHE_MS = self._ttl
+        mcp._read_cache_clear()
+
+    def test_second_read_comes_from_the_cache(self):
+        mcp.READ_CACHE_MS = 5000
+        calls = []
+
+        def factory():
+            calls.append(1)
+            return {"nodes": [{"ref": "e1"}]}
+
+        first, cached_first = mcp._read_cached("k", factory)
+        second, cached_second = mcp._read_cached("k", factory)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(cached_first)
+        self.assertTrue(cached_second)
+        self.assertEqual(first, second)
+
+    def test_a_different_key_is_not_shared(self):
+        mcp.READ_CACHE_MS = 5000
+        calls = []
+        mcp._read_cached("a", lambda: calls.append("a") or {"v": 1})
+        mcp._read_cached("b", lambda: calls.append("b") or {"v": 2})
+        self.assertEqual(calls, ["a", "b"])
+
+    def test_input_invalidates_the_cache(self):
+        mcp.READ_CACHE_MS = 5000
+        mcp._read_cached("k", lambda: {"v": 1})
+        mcp._read_cache_clear()
+        _, cached = mcp._read_cached("k", lambda: {"v": 1})
+        self.assertFalse(cached)
+
+    def test_zero_ttl_disables_the_cache(self):
+        mcp.READ_CACHE_MS = 0
+        calls = []
+        for _ in range(2):
+            _, cached = mcp._read_cached("k", lambda: calls.append(1) or {"v": 1})
+            self.assertFalse(cached)
+        self.assertEqual(len(calls), 2)
+
+    def test_the_cached_payload_is_a_copy(self):
+        mcp.READ_CACHE_MS = 5000
+        payload, _ = mcp._read_cached("k", lambda: {"nodes": [{"ref": "e1"}]})
+        payload["nodes"].append({"ref": "e2"})
+        again, _ = mcp._read_cached("k", lambda: {"nodes": []})
+        self.assertEqual(len(again["nodes"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

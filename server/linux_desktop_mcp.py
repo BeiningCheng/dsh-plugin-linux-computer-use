@@ -48,7 +48,7 @@ import cu_sys  # noqa: E402
 import cu_unlock  # noqa: E402
 
 SERVER_NAME = "linux-desktop-mcp"
-SERVER_VERSION = "1.7.4"
+SERVER_VERSION = "1.7.5"
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 LOG_PATH = os.path.join(cu_display.CACHE_DIR, "server.log")
@@ -676,9 +676,12 @@ def _click_blocked(node: dict) -> str:
     if not states:
         return ""
     lowered = {item.lower() for item in states}
-    if "enabled" in lowered or "sensitive" in lowered:
-        return ""
-    return "the widget is disabled (states: " + ", ".join(sorted(states)) + ")"
+    # Only an explicit "disabled" counts. Toolkits disagree about publishing
+    # "enabled"/"sensitive" for healthy widgets, so their absence proves nothing
+    # and refusing on it would break buttons that work fine.
+    if "disabled" in lowered:
+        return "the widget is disabled (states: " + ", ".join(sorted(states)) + ")"
+    return ""
 
 
 def _click_rank(node: dict) -> tuple:
@@ -740,6 +743,8 @@ def tool_click(args: dict) -> dict:
                     "matched": best.get("name") or str(text)[:60],
                     "via": "accessibility-action",
                     "action": (done or {}).get("action"),
+                    "states": best.get("states") or [],
+                    "verified": False,
                 }
             }
             if alternatives:
@@ -826,6 +831,11 @@ def tool_click_ref(args: dict) -> dict:
                     "action": done.get("action"),
                     "button": button,
                     "count": count,
+                    "states": node.get("states") or [],
+                    # An action that ran is not proof the app did anything: AT-SPI
+                    # has no reliable "greyed out" state across toolkits, so verify
+                    # the consequence (title, label, value) when it matters.
+                    "verified": False,
                 }
             }
 
@@ -2190,7 +2200,10 @@ TOOLS: list[dict] = [
         "name": "click_ref",
         "description": (
             "Click the centre of one accessibility element by ref (from ui_find, ui_tree, or the "
-            "marks list of an annotated screenshot). The reliable way to click: no coordinates."
+            "marks list of an annotated screenshot). The reliable way to click: no coordinates. "
+            "A widget that publishes an explicit disabled state is refused instead of clicked, but "
+            "AT-SPI does not publish that state in every toolkit: treat a click as 'the action ran', "
+            "not as 'something changed', and check the consequence when it matters."
         ),
         "inputSchema": {
             "type": "object",

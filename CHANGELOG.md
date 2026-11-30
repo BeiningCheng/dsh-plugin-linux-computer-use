@@ -2,9 +2,12 @@
 
 Six fixes from the 0.8.0 acceptance run, all about replies you can trust:
 
-- `click_ref` no longer reports success on a greyed-out widget. A node whose states
-  say `disabled` (no `enabled`/`sensitive`) now answers `clicked: false` with the
-  states and a reason, instead of running an action that does nothing.
+- `click_ref` refuses a widget that publishes an explicit `disabled` state, with
+  `clicked: false` plus the states and a reason, instead of running an action that
+  does nothing. Widgets that publish neither `enabled` nor `disabled` are still
+  clicked: no toolkit publishes this reliably (GTK4 Calculator reports only
+  `visible, focusable` for its greyed-out Undo), so click replies now say
+  `verified: false` and carry the states — check the consequence yourself.
 - `click {text}` ranks its matches instead of taking the first one: enabled before
   disabled, actionable before inert, with a rectangle before without. When every
   match is unusable it says so and lists the alternatives.

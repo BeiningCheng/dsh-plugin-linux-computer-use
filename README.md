@@ -113,6 +113,7 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 - **只想截某一块屏，就传 `monitor`**：`{"monitor": "eDP-1", "scale": 1.0}`（或 `"primary"`）直接按连接器名截整块显示器，不用自己加 `x` 偏移；和 `region`/`ref` 互斥，返回值里会带 `monitor: {connector, x, y, width, height}`。
 - **截图要看清小字就用 `region`**：整屏 4480×1440 缩到 1400 宽，11px 的小字会糊成一团；传 `{"region": {"x":120,"y":140,"width":900,"height":620}, "scale":1.0}` 只截那块、按原尺寸返回，既清楚又省 token。`space: "screenshot"` 会自动加回偏移，不用自己算。
 - **坐标换算只有一条公式**：`logical = (origin_x + px × ratio, origin_y + py × ratio)`。整屏截图时 `origin = (0,0)`、`ratio = coordinate_scale`；`region`/`ref` 截图时 `origin` 就是那块区域在桌面上的左上角、`ratio = 区域逻辑宽 ÷ 图宽`。`click` 传 `space: "screenshot"` 时我按这条公式换算，你也可以自己按它算。
+- **点击返回的「成功」只代表动作执行了**：AT-SPI 里「灰掉/不可用」不是一个各工具包都发布的状态（GTK4 计算器对灰掉的 Undo 只报 `visible, focusable`，GTK3 才报 `disabled`）。所以 `click_ref` 只在有显式 `disabled` 时拒绝，其余一律照点并在回复里带 `verified: false` 与 `states`——要确认真的生效，去看后果（窗口标题、标签文字、数值）。
 - **`monitor: "primary"` 指的是 GNOME 认定的主屏，常常是笔记本内屏**（这台机器就是 1920×1080 的 eDP-1，而不是 2560×1440 的外接屏）。要截哪块就写连接器名（`eDP-1` / `HDMI-1`），比较不会猜错。
 - **多显示器时，先 `display_info` 再裁 `region`**：`region` 用的是**整块桌面**的逻辑坐标（例如 eDP-1 从 `x=2560` 起），不是某一块屏的局部坐标。拿整屏缩略图估坐标很容易把窗口和壁纸搞混（我就干过：截了左屏左上角，还以为计算器是空的）。`display_info` 会给出每个显示器的 `{connector, x, y, width, height, primary}`，照它算。
 - **`click {text}` / `click_ref` 只对"暴露出来且有动作"的控件有效**：`click {text}` 的顺序是「AT-SPI 找元素 → 执行它的 click 动作 → 找不到才退回指针点击」。GTK 4 应用常常**平时不暴露按钮**（GNOME Calculator 的键盘区在 `ui_tree` 里只剩 `frame → panel`，`ui_find` 也找不到，数字键根本点不到），这时它会明确报 `no element whose name or text matches ...`，不会假装成功。先用 `ui_find` 确认元素存在再点。

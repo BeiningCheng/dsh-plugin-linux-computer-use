@@ -239,6 +239,8 @@ class DisabledClickTest(unittest.TestCase):
         self.assertEqual(mcp._click_blocked({"states": ["enabled"]}), "")
         self.assertEqual(mcp._click_blocked({"states": ["sensitive"]}), "")
         self.assertEqual(mcp._click_blocked({}), "")
+        # Sparse toolkits publish neither flag for healthy widgets: stay quiet.
+        self.assertEqual(mcp._click_blocked({"states": ["visible", "showing"]}), "")
         message = mcp._click_blocked({"states": ["disabled", "visible"]})
         self.assertIn("disabled", message)
         self.assertIn("visible", message)

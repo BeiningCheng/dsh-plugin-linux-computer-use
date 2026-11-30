@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import unittest
@@ -214,6 +215,70 @@ class ReadCacheTest(unittest.TestCase):
         again, _ = mcp._read_cached("k", lambda: {"nodes": []})
         self.assertEqual(len(again["nodes"]), 1)
 
+
+
+class FakeA11y:
+    """Stands in for the singleton bus so tool_* can be exercised directly."""
+
+    def __init__(self, apps=None, node=None, people=None):
+        self._apps = apps or []
+        self._node = node or {"ref": "e1"}
+
+    def apps(self, max_age=2.0):
+        return self._apps
+
+    def describe(self, ref):
+        return dict(self._node, ref=ref)
+
+    def resolve(self, ref):
+        return object()
+
+
+class DisabledClickTest(unittest.TestCase):
+    def test_blocked_widgets_are_named(self):
+        self.assertEqual(mcp._click_blocked({"states": ["enabled"]}), "")
+        self.assertEqual(mcp._click_blocked({"states": ["sensitive"]}), "")
+        self.assertEqual(mcp._click_blocked({}), "")
+        message = mcp._click_blocked({"states": ["disabled", "visible"]})
+        self.assertIn("disabled", message)
+        self.assertIn("visible", message)
+
+    def test_rank_prefers_enabled_actionable_visible(self):
+        dead = {"ref": "e1", "states": ["disabled"], "actions": ["click"], "center": [1, 1]}
+        live = {"ref": "e2", "states": ["enabled"], "actions": ["click"], "center": [2, 2]}
+        bare = {"ref": "e3", "states": ["enabled"]}
+        ranked = sorted([dead, bare, live], key=mcp._click_rank, reverse=True)
+        self.assertEqual([item["ref"] for item in ranked], ["e2", "e3", "e1"])
+
+    def test_click_ref_reports_a_greyed_out_widget(self):
+        node = {"role": "push button", "name": "Undo", "states": ["disabled", "visible"],
+                "center": [10, 20], "actions": ["click"]}
+        original_bus, original_guard = mcp.A11Y, mcp._guard_input
+        mcp.A11Y = FakeA11y(node=node)
+        mcp._guard_input = lambda *args, **kwargs: None
+        try:
+            reply = mcp.tool_click_ref({"ref": "e9"})
+        finally:
+            mcp.A11Y, mcp._guard_input = original_bus, original_guard
+        self.assertFalse(reply["clicked"])
+        self.assertEqual(reply["name"], "Undo")
+        self.assertIn("disabled", reply["reason"])
+
+    def test_window_list_drops_processes_that_are_gone(self):
+        apps = [
+            {"name": "ghost", "ref": "e1", "pid": 999999},
+            {"name": "live", "ref": "e2", "pid": os.getpid()},
+        ]
+        original_bus, original_frame = mcp.A11Y, mcp._first_frame_obj
+        mcp.A11Y = FakeA11y(apps=apps)
+        mcp._first_frame_obj = lambda acc: None
+        try:
+            reply = mcp.tool_window_list({})
+        finally:
+            mcp.A11Y, mcp._first_frame_obj = original_bus, original_frame
+        self.assertEqual(reply["count"], 1)
+        self.assertEqual(reply["stale_filtered"], 1)
+        self.assertEqual(reply["windows"][0]["app"], "live")
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,25 @@
+## 0.8.1 - 2026-11-30
+
+Six fixes from the 0.8.0 acceptance run, all about replies you can trust:
+
+- `click_ref` no longer reports success on a greyed-out widget. A node whose states
+  say `disabled` (no `enabled`/`sensitive`) now answers `clicked: false` with the
+  states and a reason, instead of running an action that does nothing.
+- `click {text}` ranks its matches instead of taking the first one: enabled before
+  disabled, actionable before inert, with a rectangle before without. When every
+  match is unusable it says so and lists the alternatives.
+- `window_list` drops applications whose process is already gone but whose
+  accessibility object lingers, and reports `stale_filtered`.
+- `watch` never oversleeps its deadline: a slow check is capped by the time left,
+  so `timeout_ms: 5000` no longer becomes 5.9s.
+- `screenshot_stable` needs three steady frames by default (was two), which makes
+  a coincidence less likely to look like a settled screen.
+- `desktop_status` reports the real session type again. A server started by the
+  systemd user unit runs before the graphical session exists, so `XDG_SESSION_TYPE`
+  was empty; it now asks logind and falls back to the runtime directory.
+- Docs: one coordinate formula for every screenshot kind, and a warning that
+  `monitor: "primary"` is the panel GNOME picked, not the biggest screen.
+
 ## 0.8.0 - 2026-11-29
 
 - New `watch` tool: the polling loop now runs **inside the server**. Instead of "screenshot, look,

@@ -48,7 +48,7 @@ import cu_sys  # noqa: E402
 import cu_unlock  # noqa: E402
 
 SERVER_NAME = "linux-desktop-mcp"
-SERVER_VERSION = "1.7.2"
+SERVER_VERSION = "1.7.4"
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 LOG_PATH = os.path.join(cu_display.CACHE_DIR, "server.log")
@@ -651,6 +651,45 @@ def tool_ui_set_text(args: dict) -> dict:
     return A11Y.set_text(ref, text)
 
 
+def _pid_alive(pid) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+    return True
+
+
+def _click_blocked(node: dict) -> str:
+    """Why this node cannot be clicked, or "" when it looks clickable.
+
+    A widget that reports states but neither `enabled` nor `sensitive` is greyed
+    out: running its action reports success while nothing happens, which is the
+    one failure mode a caller cannot detect from the reply.
+    """
+    states = [item for item in (node.get("states") or [])]
+    if not states:
+        return ""
+    lowered = {item.lower() for item in states}
+    if "enabled" in lowered or "sensitive" in lowered:
+        return ""
+    return "the widget is disabled (states: " + ", ".join(sorted(states)) + ")"
+
+
+def _click_rank(node: dict) -> tuple:
+    """Best candidate first: enabled, then has an action, then has a rectangle."""
+    return (
+        _click_blocked(node) == "",
+        bool(node.get("actions")),
+        bool(node.get("center") or node.get("rect")),
+    )
+
+
 def tool_click(args: dict) -> dict:
     _guard_input("click", args)
     text = args.get("text")
@@ -666,7 +705,21 @@ def tool_click(args: dict) -> dict:
                 f"no element whose name or text matches {text!r}; "
                 "try ui_find to see what is there, or click by coordinates"
             )
-        best = hits[0]
+        # A bare substring match is often the status bar or a label; prefer a hit
+        # that can actually be activated, and tell the caller what else matched.
+        ranked = sorted(hits, key=_click_rank, reverse=True)
+        best = ranked[0]
+        alternatives = [
+            {"ref": node["ref"], "role": node.get("role"), "name": node.get("name"),
+             "why": _click_blocked(node) or "no clickable action"}
+            for node in ranked[1:4]
+        ]
+        blocked = _click_blocked(best)
+        if blocked:
+            raise ToolError(
+                f"{text!r} matched {best.get('role')} {best['ref']}, but {blocked}"
+                + (f"; other matches: {alternatives}" if alternatives else "")
+            )
         if not best.get("center") and not best.get("rect"):
             # Wayland toolkits publish no screen rectangle, so the widget's own
             # action is the only way in.
@@ -680,7 +733,7 @@ def tool_click(args: dict) -> dict:
                         f"{text!r} matched {best.get('role')} {best['ref']}, but it has no "
                         f"on-screen rectangle and no clickable action ({error})"
                     ) from error
-            return {
+            reply = {
                 "clicked": {
                     "ref": best["ref"],
                     "role": best.get("role"),
@@ -689,6 +742,9 @@ def tool_click(args: dict) -> dict:
                     "action": (done or {}).get("action"),
                 }
             }
+            if alternatives:
+                reply["other_matches"] = alternatives
+            return reply
         if not best.get("center"):
             raise ToolError(
                 f"{text!r} matched {best.get('role')} {best['ref']}, which has neither a "
@@ -726,6 +782,22 @@ def tool_click_ref(args: dict) -> dict:
     _guard_input("click", args)
     ref = str(_require(args, "ref"))
     node = A11Y.describe(ref)
+    blocked = _click_blocked(node)
+    if blocked:
+        # Reporting success here would be a lie the caller cannot detect, so say
+        # what happened and leave the decision (coordinate click, wait, skip) to it.
+        return {
+            "clicked": False,
+            "ref": ref,
+            "role": node.get("role"),
+            "name": node.get("name"),
+            "states": node.get("states") or [],
+            "reason": blocked,
+            "hint": (
+                "the widget is greyed out, so activating it does nothing; check what "
+                "enables it first (a selection, a finished download, ...)"
+            ),
+        }
     center = node.get("center")
     rect = node.get("rect")
     if not center and rect:
@@ -915,7 +987,8 @@ def tool_window_list(args: dict) -> dict:
             "active": _window_is_active(frame),
         })
         del node
-    return {"windows": windows, "count": len(windows)}
+    live = [item for item in windows if _pid_alive(item.get("pid"))]
+    return {"windows": live, "count": len(live), "stale_filtered": len(windows) - len(live)}
 
 
 def tool_window_activate(args: dict) -> dict:
@@ -1205,7 +1278,7 @@ def _watch_condition(condition: dict, state: dict) -> tuple[bool, dict]:
     if region is None and spec.get("monitor"):
         _connector, region = _resolve_monitor(spec.get("monitor"))
     threshold = float(spec.get("threshold", 0.02))
-    wanted = max(1, min(int(spec.get("frames", 2)), 10))
+    wanted = max(1, min(int(spec.get("frames", 3)), 10))
     grid = _region_signature(region, int(spec.get("cells", 12)))
     if not grid:
         return False, {"error": "could not read the screen slice"}
@@ -1279,8 +1352,13 @@ def tool_watch(args: dict) -> dict:
     state: dict = {}
     while True:
         polls += 1
-        remaining = max(0.5, deadline - time.monotonic())
-        budget = min(max(2.0, interval_ms / 1000.0 * 3), remaining + 2.0, 20.0)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            satisfied, detail = False, dict(detail or {})
+            break
+        # A check may run up to three intervals, but never past the deadline: a 5s
+        # wait used to take 6s because the last round was allowed to overrun.
+        budget = max(0.2, min(interval_ms / 1000.0 * 3, remaining + 0.25, 20.0))
         value, stall = _bounded(lambda: _watch_condition(condition, state), budget)
         if stall is not None:
             # A hung screenshot/portal call must not hold the whole call hostage:
@@ -1495,6 +1573,9 @@ def _frame_rows() -> list[dict]:
     """Every top-level window frame the accessibility bus can see."""
     rows: list[dict] = []
     for app in A11Y.apps(max_age=1.5):
+        if not _pid_alive(app.get("pid")):
+            # The application is gone but its accessibility object still answers.
+            continue
         try:
             target = A11Y.resolve(app["ref"])
             if target is None:
@@ -1575,13 +1656,70 @@ def _wait_active(title: str, timeout_s: float) -> bool:
 
 
 
+_SESSION_CACHE: dict = {"at": 0.0, "value": ("", "")}
+
+
+def _session_identity() -> tuple[str, str]:
+    """Return (session type, desktop name).
+
+    A server started by a systemd user unit runs before the graphical session
+    exists, so XDG_SESSION_TYPE and XDG_CURRENT_DESKTOP are simply absent. Ask
+    logind, then fall back to the runtime directory.
+    """
+    global _SESSION_CACHE
+    now = time.monotonic()
+    if _SESSION_CACHE["at"] and now - _SESSION_CACHE["at"] < 30.0:
+        return _SESSION_CACHE["value"]
+    kind = os.environ.get("XDG_SESSION_TYPE", "")
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    if not kind:
+        session = os.environ.get("XDG_SESSION_ID", "")
+        if not session:
+            try:
+                listing = subprocess.run(
+                    ["loginctl", "list-sessions", "--no-legend"],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                ).stdout
+            except (OSError, subprocess.SubprocessError):
+                listing = ""
+            for line in listing.splitlines():
+                parts = line.split()
+                if len(parts) >= 3 and parts[1] == str(os.getuid()):
+                    session = parts[0]
+                    break
+        if session:
+            try:
+                out = subprocess.run(
+                    ["loginctl", "show-session", session, "-p", "Type", "-p", "Desktop"],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                ).stdout
+            except (OSError, subprocess.SubprocessError):
+                out = ""
+            for line in out.splitlines():
+                key, _, value = line.partition("=")
+                if key == "Type" and value and not kind:
+                    kind = value
+                elif key == "Desktop" and value and not desktop:
+                    desktop = value
+    if not kind:
+        base = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        if os.path.exists(os.path.join(base, "wayland-0")):
+            kind = "wayland"
+        elif os.environ.get("DISPLAY"):
+            kind = "x11"
+    _SESSION_CACHE = {"at": now, "value": (kind, desktop)}
+    return _SESSION_CACHE["value"]
+
+
 def tool_display_info(args: dict) -> dict:
     current = layout()
     info = current.describe()
+    sessionkind, desktop = _session_identity()
     info["session"] = {
-        "type": os.environ.get("XDG_SESSION_TYPE", ""),
-        "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
-        "wayland_display": os.environ.get("WAYLAND_DISPLAY", ""),
+        "type": sessionkind,
+        "desktop": desktop,
+        "wayland_display": os.environ.get("WAYLAND_DISPLAY")
+        or ("wayland-0" if sessionkind == "wayland" else ""),
         "display": os.environ.get("DISPLAY", ""),
     }
     info["last_screenshot"] = {key: LAST_SHOT[key] for key in ("path", "width", "height", "at")}
@@ -1598,9 +1736,10 @@ def _unlock_status() -> dict:
 
 def tool_desktop_status(args: dict) -> dict:
     status: dict = {"server": {"name": SERVER_NAME, "version": SERVER_VERSION, "log": LOG_PATH}}
+    sessionkind, desktop = _session_identity()
     status["session"] = {
-        "type": os.environ.get("XDG_SESSION_TYPE", ""),
-        "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
+        "type": sessionkind,
+        "desktop": desktop,
         "locked": cu_sys.screen_locked(),
         "idle_ms": cu_sys.idle_ms(),
         "input_guard_ms": IDLE_GUARD_MS,

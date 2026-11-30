@@ -84,7 +84,7 @@ cd dsh-bundle-linux-computer-use
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-47 个用例，覆盖四件事：**工具面**（33 个工具的名字、每个工具的 schema、注入类工具必须带 `allow_active_input`）、**参数校验的报错文案**（无效 region/scale/monitor/condition 要给下一步提示）、以及**纯逻辑**（`_window_geometry` 的四种 xdotool 情形、`_parse_region`、`screenshot` 像素↔逻辑坐标换算、`watch` 的稳定性计数、读缓存）。不需要图形会话、不需要 `/dev/uinput`，所以 GitHub Actions 上直接跑（见的 `.github/workflows/tests.yml`）。
+51 个用例，覆盖四件事：**工具面**（33 个工具的名字、每个工具的 schema、注入类工具必须带 `allow_active_input`）、**参数校验的报错文案**（无效 region/scale/monitor/condition 要给下一步提示）、以及**纯逻辑**（`_window_geometry` 的四种 xdotool 情形、`_parse_region`、`screenshot` 像素↔逻辑坐标换算、`watch` 的稳定性计数、读缓存）。不需要图形会话、不需要 `/dev/uinput`，所以 GitHub Actions 上直接跑（见的 `.github/workflows/tests.yml`）。
 
 测试驱动的是**真实的 stdio server**，不是 mock：起一个子进程、发 JSON-RPC、读回应，跟 DSH 接进来时走的是同一条路。
 
@@ -112,6 +112,8 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 - **原生 Wayland 窗口没法被 X11 抬起**：Chrome、GNOME 自家应用在 `xdotool search` 里完全不存在，`window_activate` 对它们会用 Alt+Tab（本应用内切窗口）与 Super+Tab（切应用）循环，需要 uinput 键盘可用。如果三条路都失败，返回 `activated: false` 与 `tried` 明细，而不是假装成功。
 - **只想截某一块屏，就传 `monitor`**：`{"monitor": "eDP-1", "scale": 1.0}`（或 `"primary"`）直接按连接器名截整块显示器，不用自己加 `x` 偏移；和 `region`/`ref` 互斥，返回值里会带 `monitor: {connector, x, y, width, height}`。
 - **截图要看清小字就用 `region`**：整屏 4480×1440 缩到 1400 宽，11px 的小字会糊成一团；传 `{"region": {"x":120,"y":140,"width":900,"height":620}, "scale":1.0}` 只截那块、按原尺寸返回，既清楚又省 token。`space: "screenshot"` 会自动加回偏移，不用自己算。
+- **坐标换算只有一条公式**：`logical = (origin_x + px × ratio, origin_y + py × ratio)`。整屏截图时 `origin = (0,0)`、`ratio = coordinate_scale`；`region`/`ref` 截图时 `origin` 就是那块区域在桌面上的左上角、`ratio = 区域逻辑宽 ÷ 图宽`。`click` 传 `space: "screenshot"` 时我按这条公式换算，你也可以自己按它算。
+- **`monitor: "primary"` 指的是 GNOME 认定的主屏，常常是笔记本内屏**（这台机器就是 1920×1080 的 eDP-1，而不是 2560×1440 的外接屏）。要截哪块就写连接器名（`eDP-1` / `HDMI-1`），比较不会猜错。
 - **多显示器时，先 `display_info` 再裁 `region`**：`region` 用的是**整块桌面**的逻辑坐标（例如 eDP-1 从 `x=2560` 起），不是某一块屏的局部坐标。拿整屏缩略图估坐标很容易把窗口和壁纸搞混（我就干过：截了左屏左上角，还以为计算器是空的）。`display_info` 会给出每个显示器的 `{connector, x, y, width, height, primary}`，照它算。
 - **`click {text}` / `click_ref` 只对"暴露出来且有动作"的控件有效**：`click {text}` 的顺序是「AT-SPI 找元素 → 执行它的 click 动作 → 找不到才退回指针点击」。GTK 4 应用常常**平时不暴露按钮**（GNOME Calculator 的键盘区在 `ui_tree` 里只剩 `frame → panel`，`ui_find` 也找不到，数字键根本点不到），这时它会明确报 `no element whose name or text matches ...`，不会假装成功。先用 `ui_find` 确认元素存在再点。
 - **怎么判断"点击真的生效了"**：别靠截图猜。用客观信号——窗口标题（`window_list`）、面包屑/路径、列表前后差异。实测：`click {text:"Home", app:"Thunar"}` → 标题变 `cheng - Thunar`，再 `click {text:"Open Parent"}` → `home - Thunar`，两次都可用标题核对。

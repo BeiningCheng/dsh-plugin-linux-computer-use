@@ -12,7 +12,8 @@ EXPECTED_TOOLS = {
     "scroll", "pointer_button", "key", "type_text", "clipboard_get", "clipboard_set",
     "process_list", "process_kill", "launch_app", "settings_get", "settings_set",
     "settings_list_keys", "notify", "window_list", "window_rect", "window_activate",
-    "display_info", "desktop_status", "wait_until", "watch", "sequence",
+    "display_info", "desktop_status",
+    "server_reload", "wait_until", "watch", "sequence",
 }
 
 INJECTING = {

@@ -20,6 +20,9 @@ Six fixes from the 0.8.0 acceptance run, all about replies you can trust:
 - `desktop_status` reports the real session type again. A server started by the
   systemd user unit runs before the graphical session exists, so `XDG_SESSION_TYPE`
   was empty; it now asks logind and falls back to the runtime directory.
+- New `server_reload` tool: after upgrading the npm package it copies the newer
+  server files and re-execs in place, so a version bump no longer needs the
+  plugin toggled by hand. It replies first, then restarts.
 - Docs: one coordinate formula for every screenshot kind, and a warning that
   `monitor: "primary"` is the panel GNOME picked, not the biggest screen.
 

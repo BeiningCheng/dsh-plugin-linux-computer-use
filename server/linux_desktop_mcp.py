@@ -48,7 +48,7 @@ import cu_sys  # noqa: E402
 import cu_unlock  # noqa: E402
 
 SERVER_NAME = "linux-desktop-mcp"
-SERVER_VERSION = "1.7.5"
+SERVER_VERSION = "1.7.6"
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 LOG_PATH = os.path.join(cu_display.CACHE_DIR, "server.log")
@@ -1736,6 +1736,25 @@ def tool_display_info(args: dict) -> dict:
     return info
 
 
+def tool_server_reload(args: dict) -> dict:
+    """Pull the newest server files from the package and restart in place."""
+    global RESTART_REQUESTED
+    changed = _sync_from_source()
+    if not changed:
+        return {
+            "reloaded": False,
+            "version": SERVER_VERSION,
+            "reason": "this copy already matches the installed package",
+        }
+    RESTART_REQUESTED = True
+    return {
+        "reloaded": True,
+        "version": SERVER_VERSION,
+        "updated": changed,
+        "note": "the reply is already on its way; the next call runs the new code",
+    }
+
+
 def _unlock_status() -> dict:
     """Never let a locked keyring take the whole status call down."""
     try:
@@ -2555,6 +2574,16 @@ TOOLS: list[dict] = [
         "handler": tool_desktop_status,
     },
     {
+        "name": "server_reload",
+        "description": (
+            "Copy the newest server files from the installed package and restart the server "
+            "in place: use it after upgrading the npm package instead of toggling the plugin. "
+            "Replies first, then re-execs, so the next call runs the new code."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+        "handler": tool_server_reload,
+    },
+    {
         "name": "sequence",
         "description": (
             "Run several tools in one call and get a compact per-step report plus the last step's "
@@ -3156,30 +3185,31 @@ def _cli_unlock(args: list[str]) -> int | None:
 INSTALL_DIR = os.path.dirname(os.path.abspath(__file__))
 SOURCE_POINTER = os.path.join(INSTALL_DIR, ".source")
 SELF_UPDATE_FLAG = "DSH_LINUX_CU_SELF_UPDATED"
+RESTART_REQUESTED = False
 
 
-def _self_update() -> None:
-    """Refresh this copy of the server from the installed package, then re-exec.
+def _sync_from_source() -> list[str]:
+    """Copy changed server files from the package, returning what was refreshed.
 
     The bundle syncs server/*.py into a stable directory when the *doctor*
     plugin loads, but the MCP server is started by a different patch entry, so
     toggling only that entry (or upgrading the npm package) leaves a stale copy
     behind. A pointer file records where the package lives; comparing against
-    it here makes the server heal itself before it serves a single request.
+    it here lets the server (or the server_reload tool) heal itself.
     """
     if os.environ.get(SELF_UPDATE_FLAG) == "1":
-        return
+        return []
     try:
         with open(SOURCE_POINTER, encoding="utf-8") as handle:
             source = handle.read().strip()
     except OSError:
-        return
+        return []
     if not source or not os.path.isdir(source):
-        return
+        return []
     if os.path.realpath(source) == os.path.realpath(INSTALL_DIR):
-        return
+        return []
     if not os.path.exists(os.path.join(source, "linux_desktop_mcp.py")):
-        return
+        return []
     changed: list[str] = []
     for name in sorted(os.listdir(source)):
         if not name.endswith(".py"):
@@ -3197,15 +3227,31 @@ def _self_update() -> None:
             changed.append(name)
         except OSError as error:  # noqa: BLE001
             log(f"self-refresh could not copy {name}: {error}")
-    if not changed:
-        return
-    log(f"refreshed {len(changed)} server file(s) from {source}: {', '.join(changed)}")
+    if changed:
+        log(f"refreshed {len(changed)} server file(s) from {source}: {', '.join(changed)}")
+    return changed
+
+
+def _reexec() -> None:
     env = dict(os.environ)
     env[SELF_UPDATE_FLAG] = "1"
     try:
         os.execve(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]], env)
     except OSError as error:  # noqa: BLE001
         log(f"self-refresh re-exec failed: {error}")
+
+
+def _self_update() -> None:
+    """Refresh this copy of the server from the installed package, then re-exec.
+
+    The bundle syncs server/*.py into a stable directory when the *doctor*
+    plugin loads, but the MCP server is started by a different patch entry, so
+    toggling only that entry (or upgrading the npm package) leaves a stale copy
+    behind. A pointer file records where the package lives; comparing against
+    it here makes the server heal itself before it serves a single request.
+    """
+    if os.environ.get(SELF_UPDATE_FLAG) != "1" and _sync_from_source():
+        _reexec()
 
 
 def main() -> int:
@@ -3243,6 +3289,8 @@ def main() -> int:
             continue
         if reply is not None:
             respond(reply)
+        if RESTART_REQUESTED:
+            _reexec()
     log("stdin closed; exiting")
     return 0
 

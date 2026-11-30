@@ -217,6 +217,13 @@ class ReadCacheTest(unittest.TestCase):
 
 
 
+class SyncFromSourceTest(unittest.TestCase):
+    def test_running_from_the_package_copies_nothing(self):
+        # There is no .source breadcrumb inside the package itself: the server
+        # must not try to copy files over the tree it is running from.
+        self.assertEqual(mcp._sync_from_source(), [])
+
+
 class FakeA11y:
     """Stands in for the singleton bus so tool_* can be exercised directly."""
 

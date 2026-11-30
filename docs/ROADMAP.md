@@ -9,7 +9,9 @@
   - 签名草案：`watch {condition, interval_ms=500, timeout_ms=60000, image=false, region?}` → `{satisfied, waited_ms, polls, state, shot?}`
   - 条件复用现有 `wait_until` 的六种（window / window_active / ui / file / screenshot_changed / idle_at_least），再加一种 `screenshot_stable`（连续两帧哈希相同 = 动画停了）
   - 与 `wait_until` 的区别：`wait_until` 只观察不截图；`watch` 可以把「最后一帧」一起带回（`image: true`），于是「等页面加载完 → 看一眼 → 动手」变成一次调用
-- [x] **`ui_tree` 读缓存（按下一次输入失效）**：按 app + 节点路径记住上次的 `ref`，只重扫 `states`/`rect` 变化的子树；目标是 IDE 这类大窗口从 300+ 节点降到几十，重复调用耗时减半。
+- [x] **读缓存（按下一次输入失效）** — 0.8.0 交付的是**结果级**缓存，不是子树增量重扫：
+  `ui_tree`/`ui_find` 的参数做 key，命中就整段复用（实测 `ui_tree` 85ms → 1ms，`ui_find` 50ms → 0ms），任何点击/按键/输入先清空缓存，`refresh: true` 可绕过，TTL 3 秒兜底。
+- [ ] **真正的子树增量重扫**（原计划的另一半，未做）：按 app + 节点路径记住 `ref`，只重读 `states`/`rect` 变化的子树，目标是把 IDE 这类 300+ 节点的大窗口首次读取也降下来。压缩包靠结果缓存已经够用，这一步留到 0.9 之后再看。
 - [x] **`window_activate` 补 `Super+\``**：和 `Alt+Tab` / `Super+Tab` 一样进「无效组合立刻放弃」的循环，覆盖单窗口应用里切换同一应用的多个窗口。
 - [x] **README 补「隐藏窗口」**：`window_rect` 对最小化/隐藏窗口返回 `null` + `kind: "hidden"`，要让用户一眼看懂，而不是以为坏了。
 - [ ] 顺手：`display_info` 输出里加每个显示器的逻辑 DPI，方便算 `scale`。

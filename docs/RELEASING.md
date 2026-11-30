@@ -3,6 +3,16 @@
 Maintainer notes. The npm account (`beiningcheng`) enforces **2FA with a security key only** —
 TOTP cannot be configured on it any more, so every publish goes through one browser approval.
 
+## 先自测，再请用户更新
+
+用户明确要求（2026-11-30）：**一版做完先自己测完，再让他去重载/发版**。顺序固定为：
+
+1. `python3 -m unittest discover -s tests -p "test_*.py"`（含无头环境：`env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR ...`）
+2. 宿主机真实会话探针：`.probe/verify_<version>.py` 用 `launch_app` 跑，**跑的是仓库里的 server**（不是安装副本），覆盖本次改动的功能点
+3. 看到实测输出（版本号、字段、拒绝/放行结果）之后，才请用户重载插件或授权 npm
+
+变动涉及新工具/新参数时，探针里要有一个**反例**（该被拒绝的场景），否则只证明了 happy path。
+
 ## Publish a new version
 
 ```bash

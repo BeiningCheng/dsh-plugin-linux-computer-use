@@ -20,7 +20,13 @@
 
 - [ ] **`docs/API.md`**：33 个工具的入参/返回/错误文案契约，冻结后改参数要写进 CHANGELOG 的 Breaking 段。
 - [ ] **测试面补齐**：现在覆盖工具面、参数校验、纯逻辑；缺 `sequence` 的成功路径、`wait_until` 的四种条件、`window_rect` 的 X11 解析（后两条可用 monkeypatch）。
-- [ ] **多桌面后端抽象**：把 GNOME 相关调用（Mutter IdleMonitor/DisplayConfig、portal、gsettings）收进 `backend_gnome.py`，给 KDE/Sway 留空实现，未实现时 doctor 明确报「不支持」而不是崩。
+- [~] **多桌面后端抽象** — 2026-12-01 交付了 KDE 这一半，但没有按原计划拆 `backend_gnome.py`：
+  显示几何、锁屏、空闲时间三处改成「先问当前桌面，问不到再走 GNOME」，落在 `server/cu_kde.py` +
+  `cu_display.read_layout` / `cu_sys.screen_locked` / `cu_sys.idle_ms` 的分发里。这样 GNOME 路径一行没动、
+  回归风险最小；代价是 `cu_display`/`cu_sys` 里多了三个 `_*_gnome` 函数。剩下没做的是：
+  - [ ] Sway/Hyprland 的实现（`swaymsg -t get_outputs` 一类），形态可以照抄 `cu_kde.describe_layout`
+  - [ ] portal 与 gsettings 两处仍按 GNOME 假设写（portal 在 KDE 上实测可用，gsettings 在 Plasma 上无效但不报错）
+  - [ ] 桌面后端彻底抽成 `backend_<name>.py` 注册表，等第三种桌面进来再动，避免为两种桌面过度抽象
 - [ ] **错误文案统一**：所有 `ToolError` 都带「下一步怎么办」的一句话（现在有些只报现象）。
 - [ ] **prep 脚本可重入**：`linux-computer-use-prep.sh` 跑第二遍不应重复加 udev 规则/组。
 

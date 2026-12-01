@@ -1,3 +1,33 @@
+## Unreleased
+
+First support for KDE Plasma on Wayland, plus one clipboard fix that also
+affects GNOME.
+
+- **Plasma screens and input work.** The three GNOME probes now fall back to
+  their Plasma equivalents instead of failing the whole tool: the monitor
+  layout comes from `kscreen-doctor -j` (logical sizes, multi-monitor offsets,
+  per-output scale), the lock state from the freedesktop
+  `org.freedesktop.ScreenSaver.GetActive` interface KWin exports, and idle time
+  from logind's `IdleHint`. Until now every tool that needed the layout —
+  `screenshot`, `click`, `key`, `type_text`, `display_info`, `desktop_status` —
+  answered `cannot read the display layout from Mutter DisplayConfig: ... The name
+  is not activatable` on Plasma, even though the captions and the input device
+  were perfectly usable.
+- The probes are chosen per call, not per session: each Plasma probe reports
+  "no answer" when its service is missing and the GNOME path then runs exactly
+  as before. A GNOME machine never executes a line of the new code.
+- `idle_ms` on Plasma reports *unknown* rather than 0 while the seat is active.
+  logind only says "not completely idle", which is not the same as "the user is
+  typing right now"; claiming 0 would have made the 60 second input guard
+  refuse every injection on a desktop nobody was touching.
+- `clipboard_set` no longer times out after 8s on wl-clipboard builds whose
+  daemon inherits the parent's pipes: `wl-copy` is started with both streams
+  discarded (stderr through a temp file, so failures are still reported) and the
+  call now returns in about 20ms instead of failing while the clipboard had in
+  fact been updated.
+- `linux_mcp_doctor`'s display check suggests both packages now, and the server
+  instructions no longer claim GNOME.
+
 ## 0.8.1 - 2026-11-30
 
 Six fixes from the 0.8.0 acceptance run, all about replies you can trust:

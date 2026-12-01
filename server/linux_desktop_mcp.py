@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""linux-desktop-mcp: a stdio MCP server that drives a Wayland GNOME desktop.
+"""linux-desktop-mcp: a stdio MCP server that drives a Wayland Linux desktop.
 
 The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (the MCP stdio
 transport) and exposes the tools DSH publishes as ``mcp__linux__*``:
@@ -2729,8 +2729,9 @@ def handle(message: dict) -> dict | None:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Linux (Wayland GNOME) desktop control. Prefer screenshot to observe, "
-                    "ui_tree/ui_find for GTK apps, and short waits between actions."
+                    "Linux desktop control (Wayland GNOME, or KDE Plasma via "
+                    "kscreen-doctor). Prefer screenshot to observe, ui_tree/ui_find "
+                    "for GTK apps, and short waits between actions."
                 ),
             },
         }
@@ -3121,9 +3122,18 @@ def selftest() -> dict:
     # display + a11y
     try:
         current = layout()
-        _check(checks, "display", "ok", "display layout readable", current.describe().get("monitors_summary", "") or str(current.describe())[:200])
+        summary = current.describe().get("monitors_summary", "") or str(current.describe())[:200]
+        _check(checks, "display", "ok", "display layout readable", summary)
     except Exception as error:  # noqa: BLE001
-        _check(checks, "display", "warn", "display layout unavailable", str(error))
+        _check(
+            checks,
+            "display",
+            "warn",
+            "display layout unavailable",
+            str(error),
+            "GNOME answers through Mutter DisplayConfig; KDE reads `kscreen-doctor -j`. "
+            "Make sure the matching package is installed (gnome-shell or kscreen).",
+        )
 
     try:
         started = time.time()

@@ -180,6 +180,7 @@ python3 -u ~/.local/share/dsh-linux-computer-use/linux_desktop_mcp.py --selftest
 ## 兼容性
 
 - Ubuntu 24.04 / GNOME 46 / Wayland（主要目标，实测环境）
+- KDE Plasma 6 / KWin Wayland（次要目标，实测环境为 Arch + Plasma 6.5 / Python 3.14）：显示器几何改问 `kscreen-doctor -j`，锁屏改问 KWin 导出的 `org.freedesktop.ScreenSaver.GetActive`，空闲时间读 logind 的 `IdleHint`（读不到就报「未知」，不会误判成「用户正在打字」）。需要装 `kscreen` 包（`kscreen-doctor` 随 Plasma 一起装在多数发行版）
 - 需要 `python3-gi`、`gir1.2-atspi-2.0`、`gstreamer1.0-pipewire`、`gstreamer1.0-plugins-base`（Ubuntu 桌面版默认自带）
 - X11 会话可以工作（注入与截屏另有路径），但不是本插件的优化目标
 

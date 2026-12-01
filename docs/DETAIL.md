@@ -34,6 +34,39 @@ It installs `wl-clipboard` (required), `ydotool` (optional fallback), creates
 with mode `0660`, adds you to that group, and installs a `ydotoold` unit. It is
 idempotent and has `--uninstall`.
 
+The package step is Debian/Ubuntu only. On other distros install `wl-clipboard`
+from your own package manager; the udev rule, the ACL and the launcher are
+distro-neutral and still apply.
+
+### Desktop backends
+
+Three things come from the compositor, and GNOME and Plasma answer them
+differently. The server asks the running desktop and keeps the GNOME answer as
+the fallback, so a machine never executes code for the other one:
+
+| what | GNOME | Plasma (KWin) |
+| --- | --- | --- |
+| monitor layout | `org.gnome.Mutter.DisplayConfig.GetCurrentState` | `kscreen-doctor -j` |
+| lock state | `org.gnome.ScreenSaver.GetActive` | `org.freedesktop.ScreenSaver.GetActive` (exported by KWin) |
+| idle time | `org.gnome.Mutter.IdleMonitor.GetIdletime` | logind `IdleHint` on the session |
+
+Everything else — the portal capture paths, AT-SPI, `/dev/uinput` injection — is
+compositor-neutral and needed no change. The Plasma probes live in
+`server/cu_kde.py`; `cu_display.read_layout`, `cu_sys.screen_locked` and
+`cu_sys.idle_ms` dispatch to them when `XDG_CURRENT_DESKTOP` says KDE and the
+session is Wayland.
+
+Two Plasma-specific behaviours worth knowing:
+
+- **Idle time is coarse.** logind only reports "the seat went idle", so while you
+  are at the keyboard it says nothing and `idle_ms` returns `None` (unknown)
+  rather than 0. Reporting 0 would mean "input right now" and the 60 second
+  guard would refuse every injection; `None` is treated as "no guard signal".
+  `desktop_status` therefore shows `idle_ms: null` on an active Plasma seat.
+- **`kscreen-doctor` must be installed** (package `kscreen`, present on most
+  Plasma installs). Without it the layout is unreadable and the original GNOME
+  error is reported unchanged, and `linux_mcp_doctor` names the missing binary.
+
 ## Enabling
 
 Computer Use ships **disabled**: enabling it lets the agent move your real

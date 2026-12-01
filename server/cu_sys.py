@@ -21,6 +21,9 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
+
+import cu_kde
 
 RUN_TIMEOUT = 10
 WL_COPY = "wl-copy"
@@ -52,14 +55,26 @@ def _run(argv: list[str], timeout: float = RUN_TIMEOUT, stdin: str | None = None
 
 
 def screen_locked() -> bool | None:
-    """Report whether the GNOME session is locked (``True``/``False``/``None``).
+    """Report whether the session is locked (``True``/``False``/``None``).
 
     A locked screen still allows screenshots but must never receive injected
     keystrokes or clicks: the lock screen's focused widget is the password
     field, so synthetic input would type a password nobody asked for. ``None``
     means the state could not be read (no session bus, no screen saver
     service), in which case callers keep working and rely on the user.
+
+    GNOME answers through org.gnome.ScreenSaver; Plasma has no such service,
+    but KWin exports the freedesktop org.freedesktop.ScreenSaver interface.
     """
+    if cu_kde.detected():
+        state = cu_kde.screen_locked()
+        if state is not None:
+            return state
+    return _screen_locked_gnome()
+
+
+def _screen_locked_gnome() -> bool | None:
+    """Mutter's org.gnome.ScreenSaver.GetActive — the GNOME answer."""
     try:
         import gi
 
@@ -93,7 +108,20 @@ def idle_ms() -> int | None:
     input delivered to any client (including the ones synthetic input misses).
     ``None`` means the service is not there (not GNOME, or a very old release);
     callers then fall back to behaving as before.
+
+    Plasma exposes no idle monitor of its own, so the Plasma probe reads
+    logind's IdleHint and reports ``None`` when it cannot say — an unknown
+    idle time must not be mistaken for "the user is typing right now".
     """
+    if cu_kde.detected():
+        reported = cu_kde.idle_ms()
+        if reported is not None:
+            return reported
+    return _idle_ms_gnome()
+
+
+def _idle_ms_gnome() -> int | None:
+    """Mutter's org.gnome.Mutter.IdleMonitor — the GNOME answer."""
     try:
         import gi
 
@@ -143,10 +171,28 @@ def clipboard_get() -> dict:
 def clipboard_set(text: str) -> dict:
     if not clipboard_available():
         raise SysError("wl-clipboard is missing; run the prep script to install wl-clipboard")
-    # wl-copy forks into the background to keep serving the selection.
-    code, _out, err = _run([WL_COPY], timeout=8, stdin=text)
-    if code != 0:
-        raise SysError(f"wl-copy failed: {err.strip()}")
+    # wl-copy forks into the background to keep serving the selection, and the
+    # forked daemon inherits whatever descriptors the parent had. Running it
+    # through _run therefore made this call block until the timeout on some
+    # wl-clipboard builds: the parent waited for the pipe to close while the
+    # daemon kept it open. Discarding both streams lets wl-copy daemonize and
+    # return in milliseconds; stderr goes to a temp file so a genuine failure
+    # is still reported instead of looking like success.
+    with tempfile.TemporaryFile(mode="w+") as errors:
+        try:
+            completed = subprocess.run(
+                [WL_COPY], input=text, text=True,
+                stdout=subprocess.DEVNULL, stderr=errors,
+                timeout=8, check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise SysError("wl-copy timed out after 8s") from error
+        except FileNotFoundError as error:
+            raise SysError("wl-copy is not installed") from error
+        errors.seek(0)
+        message = errors.read().strip()
+    if completed.returncode != 0:
+        raise SysError(f"wl-copy failed: {message or completed.returncode}")
     return {"ok": True, "length": len(text)}
 
 

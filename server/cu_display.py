@@ -29,6 +29,8 @@ gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
+import cu_kde  # noqa: E402
+
 PORTAL_DEST = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 REQUEST_IFACE = "org.freedesktop.portal.Request"
@@ -116,6 +118,50 @@ def _session_bus() -> Gio.DBusConnection:
 
 
 def read_layout(timeout_ms: int = 4000) -> Layout:
+    """Read the live monitor layout from whichever compositor is running.
+
+    GNOME answers through Mutter's DisplayConfig; Plasma has no such
+    service and is asked through `kscreen-doctor` instead. The Plasma probe
+    returns nothing on a session that is not Plasma, so the GNOME path is
+    untouched there.
+    """
+    if cu_kde.detected():
+        described = cu_kde.describe_layout()
+        if described:
+            return _layout_from_plasma(described)
+    return _read_layout_mutter(timeout_ms)
+
+
+def _layout_from_plasma(described: list[dict]) -> Layout:
+    """Turn `cu_kde.describe_layout` entries into the shared Layout."""
+    result = [
+        Monitor(
+            connector=entry["connector"],
+            vendor=entry["vendor"],
+            product=entry["product"],
+            x=entry["x"],
+            y=entry["y"],
+            width=entry["width"],
+            height=entry["height"],
+            scale=entry["scale"],
+            primary=entry["primary"],
+            refresh=entry["refresh"],
+        )
+        for entry in described
+    ]
+    min_x = min(m.x for m in result)
+    min_y = min(m.y for m in result)
+    max_x = max(m.x + m.width for m in result)
+    max_y = max(m.y + m.height for m in result)
+    # kscreen-doctor publishes no change counter. The layout is re-read on
+    # every call anyway, so a value derived from the geometry keeps the input
+    # controller cache stable until the geometry actually changes.
+    serial = sum(m.x * 7 + m.y * 13 + m.width * 17 + m.height * 19 for m in result)
+    return Layout(x=min_x, y=min_y, width=max_x - min_x, height=max_y - min_y,
+                  monitors=result, serial=int(serial))
+
+
+def _read_layout_mutter(timeout_ms: int = 4000) -> Layout:
     """Read the live layout from Mutter's DisplayConfig D-Bus interface."""
     connection = _session_bus()
     try:
